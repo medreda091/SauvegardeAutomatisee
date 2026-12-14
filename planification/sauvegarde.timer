@@ -1,0 +1,16 @@
+# Déclenche sauvegarde.service chaque nuit à 2 h 30.
+# Persistent=true : si la machine était éteinte à 2 h 30, la sauvegarde
+# part au démarrage suivant au lieu d'être simplement manquée.
+# Vérifier : systemctl list-timers sauvegarde.timer
+
+[Unit]
+Description=Sauvegarde PostgreSQL quotidienne à 2 h 30
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=5min
+Unit=sauvegarde.service
+
+[Install]
+WantedBy=timers.target

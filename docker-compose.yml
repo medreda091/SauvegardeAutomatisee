@@ -1,0 +1,48 @@
+# Démonstration locale : un PostgreSQL 16 et l'outil de sauvegarde.
+#
+#   docker compose up -d db
+#   docker compose run --rm sauvegarde sauvegarde
+#   docker compose run --rm sauvegarde liste
+#   docker compose run --rm sauvegarde verification /sauvegardes/<fichier>.dump
+#
+# Les sauvegardes atterrissent dans ./sauvegardes sur la machine hôte.
+# Le mot de passe ci-dessous est celui de la démonstration locale :
+# ne jamais réutiliser cette valeur hors de sa propre machine.
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: demo-locale
+      POSTGRES_DB: app_demo
+    ports:
+      - "5432:5432"
+    volumes:
+      - donnees-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app_demo"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  sauvegarde:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: demo-locale
+      PGDATABASE: app_demo
+      SAUVEGARDE_DOSSIER: /sauvegardes
+      SAUVEGARDE_QUOTIDIENNES: "7"
+      SAUVEGARDE_HEBDOMADAIRES: "4"
+    volumes:
+      - ./sauvegardes:/sauvegardes
+    command: ["liste"]
+
+volumes:
+  donnees-postgres:

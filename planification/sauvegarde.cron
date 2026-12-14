@@ -1,0 +1,14 @@
+# Sauvegarde PostgreSQL quotidienne à 2 h 30, rotation juste après.
+# Installer : crontab -e, puis coller ces lignes en adaptant les chemins.
+# Le mot de passe vit dans le fichier d'environnement (chmod 600),
+# jamais dans la crontab elle-même.
+
+# Variables de connexion (PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE,
+# SAUVEGARDE_DOSSIER, SAUVEGARDE_QUOTIDIENNES, SAUVEGARDE_HEBDOMADAIRES)
+# chargées depuis un fichier protégé.
+30 2 * * * set -a; . /etc/sauvegarde-postgresql.env; set +a; /usr/bin/python3 /opt/SauvegardeAutomatisee/sauvegarde.py sauvegarde >> /var/log/sauvegarde-postgresql.log 2>&1
+45 2 * * * set -a; . /etc/sauvegarde-postgresql.env; set +a; /usr/bin/python3 /opt/SauvegardeAutomatisee/sauvegarde.py rotation >> /var/log/sauvegarde-postgresql.log 2>&1
+
+# Vérification hebdomadaire de la sauvegarde la plus récente, le dimanche
+# à 3 h 15 : une sauvegarde jamais vérifiée n'est pas une sauvegarde.
+15 3 * * 0 set -a; . /etc/sauvegarde-postgresql.env; set +a; /usr/bin/python3 /opt/SauvegardeAutomatisee/sauvegarde.py verification "$(ls -t "$SAUVEGARDE_DOSSIER"/*.dump | head -n 1)" >> /var/log/sauvegarde-postgresql.log 2>&1
