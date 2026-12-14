@@ -1,0 +1,109 @@
+name: Intégration continue
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    name: Tests unitaires Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer les dépendances de test
+        run: pip install -r requirements-dev.txt
+      - name: Lancer les tests avec pytest
+        run: python -m pytest -q
+
+  integration:
+    name: Preuve de reprise sur PostgreSQL 16
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: mot-de-passe-ci
+          POSTGRES_DB: app_demo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d app_demo"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      # Mot de passe du service éphémère de CI uniquement, pas un secret réel.
+      PGPASSWORD: mot-de-passe-ci
+      PGDATABASE: app_demo
+      SAUVEGARDE_DOSSIER: /tmp/sauvegardes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer le client PostgreSQL 16 (même version que le serveur)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          pg_dump --version
+          pg_restore --version
+      - name: Créer des données de démonstration
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE clients (
+              id SERIAL PRIMARY KEY,
+              nom TEXT NOT NULL,
+              montant NUMERIC(10, 2) NOT NULL
+          );
+          INSERT INTO clients (nom, montant) VALUES
+              ('Alice Martin', 120.50),
+              ('Karim Benali', 89.00),
+              ('Sofia Rossi', 240.75);
+          SQL
+          psql -tAc "SELECT count(*) FROM clients;"
+      - name: Sauvegarder la base
+        run: |
+          python sauvegarde.py sauvegarde --base app_demo
+          python sauvegarde.py liste
+          ls -l /tmp/sauvegardes/
+      - name: Vérifier l'intégrité de la sauvegarde
+        run: |
+          FICHIER="$(ls /tmp/sauvegardes/*.dump | head -n 1)"
+          echo "Sauvegarde vérifiée : $FICHIER"
+          python sauvegarde.py verification "$FICHIER"
+          python sauvegarde.py liste --verifier
+      - name: Modifier les données après la sauvegarde
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "DELETE FROM clients WHERE nom <> 'Alice Martin';"
+          psql -v ON_ERROR_STOP=1 -c "UPDATE clients SET montant = 0 WHERE nom = 'Alice Martin';"
+          echo "Lignes restantes dans la base source : $(psql -tAc 'SELECT count(*) FROM clients;')"
+      - name: Garde-fou, restauration sans confirmation refusée
+        run: |
+          FICHIER="$(ls /tmp/sauvegardes/*.dump | head -n 1)"
+          if python sauvegarde.py restauration "$FICHIER" --cible app_restauree; then
+            echo "La restauration sans --confirmer aurait dû être refusée."
+            exit 1
+          fi
+          echo "Refus sans confirmation : OK."
+      - name: Restaurer dans une autre base
+        run: |
+          FICHIER="$(ls /tmp/sauvegardes/*.dump | head -n 1)"
+          psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE app_restauree;"
+          python sauvegarde.py restauration "$FICHIER" --cible app_restauree --confirmer
+      - name: Contrôler les données restaurées
+        run: |
+          LIGNES="$(psql -d app_restauree -tAc 'SELECT count(*) FROM clients;')"
+          TOTAL="$(psql -d app_restauree -tAc 'SELECT sum(montant) FROM clients;')"
+          echo "Base restaurée : $LIGNES ligne(s), total $TOTAL."
+          test "$LIGNES" = "3"
+          test "$TOTAL" = "450.25"
+          psql -d app_restauree -c "SELECT * FROM clients ORDER BY id;"
+      - name: Rotation en simulation
+        run: python sauvegarde.py rotation --simulation
