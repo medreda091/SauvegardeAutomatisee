@@ -220,8 +220,8 @@ et les codes de sortie de la CLI.
 
 Le vrai cycle est prouvé par le job d'intégration de la CI GitHub
 Actions (`.github/workflows/ci.yml`) : service PostgreSQL 16,
-client `postgresql-client-16` sur le runner (même version majeure
-que le serveur), création de données, sauvegarde, vérification,
+outils client de l'image `postgres:16` elle-même (même version
+majeure que le serveur), création de données, sauvegarde, vérification,
 suppression et modification des données dans la base source, refus
 de restauration sans `--confirmer`, restauration dans une autre
 base, puis contrôle que les 3 lignes et leur total d'origine sont

@@ -48,12 +48,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Installer le client PostgreSQL 16 (même version que le serveur)
+      - name: Préparer le client PostgreSQL 16 (même version que le serveur)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client-16
-          pg_dump --version
-          pg_restore --version
+          # Les outils client viennent de l'image postgres:16 elle-même :
+          # même version majeure que le serveur, sans dépendre des paquets
+          # disponibles sur le runner.
+          mkdir -p /tmp/pg-bin /tmp/sauvegardes && chmod 777 /tmp/sauvegardes
+          for outil in pg_dump pg_restore psql; do
+            cat > "/tmp/pg-bin/$outil" <<EOF
+          #!/bin/sh
+          exec docker run --rm --network host -e PGPASSWORD -v /tmp/sauvegardes:/tmp/sauvegardes postgres:16 $outil "\$@"
+          EOF
+            chmod +x "/tmp/pg-bin/$outil"
+          done
+          echo "/tmp/pg-bin" >> "$GITHUB_PATH"
+          echo "SAUVEGARDE_PG_DUMP=/tmp/pg-bin/pg_dump" >> "$GITHUB_ENV"
+          echo "SAUVEGARDE_PG_RESTORE=/tmp/pg-bin/pg_restore" >> "$GITHUB_ENV"
+          /tmp/pg-bin/pg_dump --version
+          /tmp/pg-bin/pg_restore --version
       - name: Créer des données de démonstration
         run: |
           psql -v ON_ERROR_STOP=1 <<'SQL'
