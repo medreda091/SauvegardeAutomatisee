@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Secrets et configuration locale : jamais dans le dépôt
+.env
+
+# Sauvegardes produites localement (données, pas du code)
+sauvegardes/
+*.dump
+*.manifeste.json
+*.part
+.verrou-sauvegarde
+
+# Divers
+.DS_Store
