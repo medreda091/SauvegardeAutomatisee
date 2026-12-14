@@ -159,3 +159,143 @@ def create_backup(
             size_bytes=manifest.size_bytes,
             manifest=manifest,
         )
+
+
+@dataclass
+class VerificationResult:
+    """Résultat du contrôle d'intégrité d'une sauvegarde."""
+
+    path: Path
+    ok: bool
+    problems: list[str]
+    manifest: Manifest | None = None
+    toc_entries: int | None = None  # objets listés par pg_restore --list
+
+
+def verify_backup(
+    config: Config,
+    dump_path: Path,
+    runner=run_command,
+    check_listing: bool = True,
+) -> VerificationResult:
+    """Contrôle une sauvegarde : manifeste, taille, empreinte, sommaire.
+
+    L'empreinte SHA-256 est recalculée et comparée au manifeste : c'est
+    elle qui détecte une archive tronquée ou modifiée. Si pg_restore
+    est disponible, son ``--list`` prouve en plus que l'archive est
+    lisible et compte les objets qu'elle contient.
+    """
+    dump_path = Path(dump_path)
+    problems: list[str] = []
+    if not dump_path.is_file():
+        return VerificationResult(dump_path, False, ["fichier de sauvegarde introuvable"])
+
+    manifest = Manifest.read_for(dump_path)
+    if manifest is None:
+        problems.append("manifeste absent ou illisible")
+    else:
+        actual_size = dump_path.stat().st_size
+        if actual_size != manifest.size_bytes:
+            problems.append(
+                f"taille incohérente : {actual_size} octets contre "
+                f"{manifest.size_bytes} dans le manifeste"
+            )
+        actual_sha256 = sha256_file(dump_path)
+        if actual_sha256 != manifest.sha256:
+            problems.append("empreinte SHA-256 différente du manifeste")
+
+    toc_entries = None
+    if check_listing:
+        if shutil.which(config.pg_restore_bin) is None:
+            logger.info(
+                "pg_restore introuvable : sommaire de l'archive non contrôlé."
+            )
+        else:
+            result = runner(
+                build_pg_restore_list_command(config, dump_path),
+                config.subprocess_env(),
+            )
+            if result.returncode != 0:
+                problems.append("pg_restore --list refuse de lire l'archive")
+            else:
+                toc_entries = sum(
+                    1
+                    for line in result.stdout.splitlines()
+                    if line.strip() and not line.startswith(";")
+                )
+
+    return VerificationResult(
+        path=dump_path,
+        ok=not problems,
+        problems=problems,
+        manifest=manifest,
+        toc_entries=toc_entries,
+    )
+
+
+def restore_backup(
+    config: Config,
+    dump_path: Path,
+    target_database: str,
+    confirmed: bool = False,
+    force: bool = False,
+    runner=run_command,
+) -> Manifest:
+    """Restaure une sauvegarde dans une base cible, avec garde-fous.
+
+    Trois protections, dans l'ordre :
+    1. confirmation explicite obligatoire (``--confirmer`` en CLI) ;
+    2. refus de restaurer par-dessus la base d'origine, sauf ``--forcer``
+       (le cas classique : on voulait une base de test et on écrase la prod) ;
+    3. empreinte SHA-256 vérifiée avant de toucher à la cible.
+    La base cible doit déjà exister (CREATE DATABASE) : pg_restore
+    restaure le contenu, pas la base elle-même.
+    """
+    target_database = validate_database_name(target_database)
+    dump_path = Path(dump_path)
+    if not confirmed:
+        raise BackupError(
+            "Restauration refusée : confirmation explicite manquante. "
+            "Relancer avec --confirmer si la cible est bien la bonne."
+        )
+    manifest = Manifest.read_for(dump_path)
+    if manifest is None:
+        raise BackupError(
+            f"Manifeste absent ou illisible pour {dump_path.name} : "
+            "impossible de vérifier l'intégrité avant restauration."
+        )
+    if target_database == manifest.database and not force:
+        raise BackupError(
+            f"Restauration refusée : la cible ({target_database}) est la base "
+            "d'origine de la sauvegarde. Choisir une autre base cible, ou "
+            "ajouter --forcer pour écraser volontairement la base d'origine."
+        )
+    verification = verify_backup(config, dump_path, runner=runner, check_listing=False)
+    if not verification.ok:
+        raise BackupError(
+            "Restauration refusée : sauvegarde non intègre ("
+            + "; ".join(verification.problems)
+            + ")."
+        )
+
+    command = build_pg_restore_command(config, dump_path, target_database)
+    logger.info(
+        "Restauration de %s (base %s du %s) vers %s : %s",
+        dump_path.name,
+        manifest.database,
+        manifest.created_at.isoformat(timespec="seconds"),
+        target_database,
+        _describe_command(command),
+    )
+    try:
+        result = runner(command, config.subprocess_env())
+    except FileNotFoundError:
+        raise BackupError(
+            f"Binaire introuvable : {config.pg_restore_bin}. "
+            "Installer le client PostgreSQL (paquet postgresql-client) "
+            "ou définir SAUVEGARDE_PG_RESTORE."
+        ) from None
+    if result.returncode != 0:
+        raise _fail("Restauration", result)
+    logger.info("Restauration terminée dans la base %s.", target_database)
+    return manifest
