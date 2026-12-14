@@ -57,7 +57,7 @@ jobs:
           for outil in pg_dump pg_restore psql; do
             cat > "/tmp/pg-bin/$outil" <<EOF
           #!/bin/sh
-          exec docker run --rm --network host -e PGPASSWORD -v /tmp/sauvegardes:/tmp/sauvegardes postgres:16 $outil "\$@"
+          exec docker run --rm -i --network host -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -v /tmp/sauvegardes:/tmp/sauvegardes postgres:16 $outil "\$@"
           EOF
             chmod +x "/tmp/pg-bin/$outil"
           done
